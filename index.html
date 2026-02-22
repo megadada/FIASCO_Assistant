@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fiasco Game Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;700;900&display=swap');
+        body { font-family: 'Noto Sans KR', sans-serif; background-color: #0f0f0f; color: #e5e5e5; user-select: none; margin: 0; overflow-x: hidden; }
+        
+        /* 주사위 스타일 */
+        .dice { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 10px; font-weight: 900; font-size: 1.25rem; margin: 4px; transition: all 0.2s; cursor: pointer; position: relative; }
+        .dice-white { background-color: #ffffff; color: #000000; box-shadow: 0 4px 0 #b3b3b3; }
+        .dice-black { background-color: #2a2a2a; color: #ffffff; border: 1px solid #444; box-shadow: 0 4px 0 #000000; }
+        .dice:active { transform: translateY(2px); box-shadow: 0 2px 0 transparent; }
+        
+        /* 네비게이션 액티브 */
+        .active-tab { border-bottom: 4px solid #ef4444; color: #ef4444; font-weight: 900; }
+        
+        /* 주사위 풀 슬라이드 애니메이션 */
+        #global-pool-container {
+            z-index: 100;
+            transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            background: rgba(15, 15, 15, 0.98);
+            border-bottom: 1px solid #333;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .pool-hidden { transform: translateY(-100%); }
+        .pool-visible { transform: translateY(0); }
+
+        /* 하단 컨트롤 바 */
+        .footer-bar {
+            z-index: 50;
+            background: rgba(20, 20, 20, 0.95);
+            backdrop-filter: blur(10px);
+            border-top: 1px solid rgba(255,255,255,0.1);
+        }
+
+        /* 셋업 카드 스타일 */
+        .setup-card {
+            background: rgba(26, 26, 26, 0.6);
+            border: 1px solid #333;
+            border-radius: 1.25rem;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            transition: border-color 0.3s;
+        }
+        .setup-card:focus-within {
+            border-color: #ef4444;
+        }
+
+        /* 가변형 텍스트 영역 스타일 */
+        textarea {
+            background: rgba(0,0,0,0.3);
+            border: 1px solid #333;
+            border-radius: 8px;
+            padding: 0.6rem;
+            outline: none;
+            width: 100%;
+            transition: all 0.2s;
+            font-size: 0.875rem;
+            color: #ffffff;
+            resize: none; /* 수동 리사이즈 비활성화 */
+            overflow: hidden; /* 스크롤바 숨김 */
+            min-height: 42px;
+        }
+        textarea:focus {
+            border-color: #ef4444;
+            background: rgba(0,0,0,0.5);
+        }
+        
+        /* 텍스트 색상 통일 (흰색) */
+        .element-label { 
+            font-size: 0.7rem; 
+            font-weight: 900; 
+            color: #ffffff; 
+            opacity: 0.8;
+            text-transform: uppercase; 
+            letter-spacing: 0.05em; 
+            margin-bottom: 0.25rem; 
+            display: block; 
+        }
+        
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .selection-active { box-shadow: 0 0 0 2px #ef4444; background: rgba(239, 68, 68, 0.05); }
+    </style>
+</head>
+<body class="pb-32 pt-4">
+    <div id="app" class="max-w-4xl mx-auto px-4">
+        <!-- 상단 헤더 -->
+        <header class="mb-6 text-center">
+            <h1 class="text-4xl font-black text-red-600 italic tracking-tighter">FIASCO</h1>
+            <p class="text-[10px] text-gray-500 font-bold tracking-[0.3em] uppercase">Digital Playset Assistant</p>
+        </header>
+
+        <!-- 네비게이션 -->
+        <nav class="flex justify-between border-b border-gray-800 mb-8 overflow-x-auto no-scrollbar">
+            <button onclick="changeStep('setup')" id="nav-setup" class="px-4 py-2 text-sm font-bold whitespace-nowrap">준비</button>
+            <button onclick="changeStep('act1')" id="nav-act1" class="px-4 py-2 text-sm font-bold whitespace-nowrap">1막</button>
+            <button onclick="changeStep('tilt')" id="nav-tilt" class="px-4 py-2 text-sm font-bold whitespace-nowrap">비틀기</button>
+            <button onclick="changeStep('act2')" id="nav-act2" class="px-4 py-2 text-sm font-bold whitespace-nowrap">2막</button>
+            <button onclick="changeStep('aftermath')" id="nav-aftermath" class="px-4 py-2 text-sm font-bold whitespace-nowrap">후기</button>
+        </nav>
+
+        <!-- 주사위 풀 오버레이 -->
+        <div id="global-pool-container" class="fixed top-0 left-0 right-0 p-6 pool-hidden">
+            <div class="max-w-4xl mx-auto">
+                <div class="flex justify-between items-center mb-4">
+                    <h3 class="text-xs font-black text-gray-400 uppercase tracking-widest">Available Dice Pool</h3>
+                    <button onclick="togglePool()" class="text-red-500 font-bold text-xs bg-red-500/10 px-4 py-2 rounded-full hover:bg-red-500/20">닫기 ×</button>
+                </div>
+                <div id="pool-display" class="flex flex-wrap gap-3 justify-center"></div>
+            </div>
+        </div>
+
+        <!-- 1. 준비 단계 -->
+        <div id="step-setup" class="step-content">
+            <!-- 주사위 생성 -->
+            <div class="setup-card border-l-4 border-l-red-600">
+                <div class="flex flex-col items-center text-center gap-4">
+                    <div class="w-full">
+                        <h2 class="text-xl font-bold italic text-white">Dice Pool</h2>
+                        <p class="text-xs text-gray-500">인원수에 맞게 초기 주사위 세트를 굴립니다.</p>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <input type="number" id="player-count" value="3" min="3" max="5" class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 w-16 text-center font-black text-red-500">
+                        <button onclick="rollInitialDice()" class="bg-red-600 hover:bg-red-700 text-white px-6 py-2 rounded-lg font-black transition-all shadow-lg">생성</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 캐릭터 및 요소 입력 -->
+            <div id="setup-container">
+                <h2 class="text-xl font-bold mb-4 italic px-2 text-white">Characters & Elements</h2>
+                <div id="character-element-inputs" class="space-y-6">
+                    <!-- 자바스크립트로 생성됨 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- 2 & 4. 장면 단계 -->
+        <div id="step-act1" class="step-content hidden">
+            <div id="selection-banner" class="mb-6 p-4 bg-red-600 text-white rounded-xl text-center font-black animate-pulse hidden">
+                선택 차례: <span id="selector-name"></span> 플레이어님 (풀을 열어주세요)
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" id="act1-scenes"></div>
+        </div>
+
+        <div id="step-act2" class="step-content hidden">
+            <div id="selection-banner-2" class="mb-6 p-4 bg-red-600 text-white rounded-xl text-center font-black animate-pulse hidden">
+                선택 차례: <span id="selector-name-2"></span> 플레이어님 (풀을 열어주세요)
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4" id="act2-scenes"></div>
+        </div>
+
+        <!-- 3. 비틀기 -->
+        <div id="step-tilt" class="step-content hidden">
+            <div class="bg-gray-900/50 p-8 rounded-3xl border border-red-900/20 text-center max-w-lg mx-auto">
+                <h2 class="text-3xl font-black text-red-600 mb-6 italic underline decoration-double">TILT</h2>
+                <div id="tilt-results" class="space-y-3 mb-8"></div>
+                <button onclick="calculateTilt()" class="w-full bg-red-600 py-4 rounded-xl font-black text-white">점수 정산</button>
+            </div>
+        </div>
+
+        <!-- 5. 후기 -->
+        <div id="step-aftermath" class="step-content hidden text-center">
+            <h2 class="text-3xl font-black text-white mb-8 italic">AFTERMATH</h2>
+            <div id="aftermath-summary" class="max-w-lg mx-auto space-y-4"></div>
+            <button onclick="resetGame()" class="mt-16 text-gray-600 text-xs font-bold underline">초기화</button>
+        </div>
+
+        <!-- 하단 고정 컨트롤 바 -->
+        <div class="footer-bar fixed bottom-0 left-0 right-0 px-6 py-4 flex justify-between items-center shadow-[0_-10px_40px_rgba(0,0,0,0.5)]">
+            <div class="flex gap-6 items-center">
+                <div class="flex items-center gap-2">
+                    <span class="w-3 h-3 bg-white rounded-full"></span>
+                    <span id="pool-white-count" class="font-black text-white">0</span>
+                </div>
+                <div class="flex items-center gap-2 border-l border-gray-800 pl-6">
+                    <span class="w-3 h-3 bg-black border border-gray-600 rounded-full"></span>
+                    <span id="pool-black-count" class="font-black text-gray-400">0</span>
+                </div>
+            </div>
+            <button onclick="togglePool()" id="pool-toggle-btn" class="bg-white text-black px-6 py-2 rounded-full font-black text-xs transition-all">
+                🎲 주사위 풀 열기
+            </button>
+        </div>
+    </div>
+
+    <script>
+        let gameState = {
+            currentStep: 'setup',
+            playerCount: 3,
+            pool: { white: [], black: [] },
+            players: [],
+            activeSelector: null,
+            isPoolOpen: false
+        };
+
+        function changeStep(step) {
+            gameState.currentStep = step;
+            document.querySelectorAll('.step-content').forEach(el => el.classList.add('hidden'));
+            document.getElementById(`step-${step}`).classList.remove('hidden');
+            document.querySelectorAll('nav button').forEach(el => el.classList.remove('active-tab'));
+            const navBtn = document.getElementById(`nav-${step}`);
+            if(navBtn) navBtn.classList.add('active-tab');
+            if(gameState.isPoolOpen) togglePool();
+            if(step === 'act1' || step === 'act2') renderScenes(step);
+            if(step === 'aftermath') renderAftermath();
+            window.scrollTo(0, 0);
+        }
+
+        function togglePool() {
+            const pool = document.getElementById('global-pool-container');
+            const btn = document.getElementById('pool-toggle-btn');
+            gameState.isPoolOpen = !gameState.isPoolOpen;
+            if(gameState.isPoolOpen) {
+                pool.classList.replace('pool-hidden', 'pool-visible');
+                btn.innerHTML = "🎲 주사위 풀 닫기";
+                btn.className = "bg-red-600 text-white px-6 py-2 rounded-full font-black text-xs";
+            } else {
+                pool.classList.replace('pool-visible', 'pool-hidden');
+                btn.innerHTML = "🎲 주사위 풀 열기";
+                btn.className = "bg-white text-black px-6 py-2 rounded-full font-black text-xs";
+            }
+        }
+
+        function rollInitialDice() {
+            const count = parseInt(document.getElementById('player-count').value);
+            gameState.playerCount = count;
+            gameState.pool.white = Array.from({length: count * 2}, () => Math.floor(Math.random() * 6) + 1).sort();
+            gameState.pool.black = Array.from({length: count * 2}, () => Math.floor(Math.random() * 6) + 1).sort();
+            
+            gameState.players = Array.from({length: count}, (_, i) => ({
+                id: i + 1,
+                name: `플레이어 ${i + 1}`,
+                setting: "",
+                elements: { rel: "", need: "", obj: "", loc: "" },
+                collected: { white: [], black: [] }
+            }));
+            
+            updatePoolUI();
+            renderSetupCards();
+        }
+
+        // 텍스트 영역 높이 자동 조절 함수
+        function autoExpand(textarea) {
+            textarea.style.height = 'inherit';
+            const height = textarea.scrollHeight;
+            textarea.style.height = height + 'px';
+        }
+
+        function renderSetupCards() {
+            const container = document.getElementById('character-element-inputs');
+            container.innerHTML = '';
+            
+            gameState.players.forEach((p) => {
+                const card = document.createElement('div');
+                card.className = 'setup-card';
+                card.innerHTML = `
+                    <div class="flex items-center gap-3 mb-6 border-b border-gray-800 pb-4">
+                        <span class="text-red-500 font-black text-2xl italic leading-none">#${p.id}</span>
+                        <textarea placeholder="플레이어 이름" rows="1" class="font-bold text-lg !bg-transparent !border-none !p-0 !min-h-0 flex-1 leading-normal" oninput="autoExpand(this); updatePlayerInfo(${p.id}, 'name', this.value)">${p.name}</textarea>
+                    </div>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div class="space-y-4">
+                            <div>
+                                <label class="element-label text-white">Character Setting (설정)</label>
+                                <textarea placeholder="배경이나 성격을 적으세요." rows="1" oninput="autoExpand(this); updatePlayerInfo(${p.id}, 'setting', this.value)">${p.setting}</textarea>
+                            </div>
+                            <div>
+                                <label class="element-label text-white">Relationship (관계)</label>
+                                <textarea placeholder="누구와 어떤 관계인가요?" rows="1" oninput="autoExpand(this); updateElement(${p.id}, 'rel', this.value)">${p.elements.rel}</textarea>
+                            </div>
+                        </div>
+                        <div class="space-y-4">
+                            <div>
+                                <label class="element-label text-white">Need (욕망)</label>
+                                <textarea placeholder="무엇을 간절히 원하나요?" rows="1" oninput="autoExpand(this); updateElement(${p.id}, 'need', this.value)">${p.elements.need}</textarea>
+                            </div>
+                            <div>
+                                <label class="element-label text-white">Object (물건)</label>
+                                <textarea placeholder="사건의 중심 물건" rows="1" oninput="autoExpand(this); updateElement(${p.id}, 'obj', this.value)">${p.elements.obj}</textarea>
+                            </div>
+                            <div>
+                                <label class="element-label text-white">Location (장소)</label>
+                                <textarea placeholder="사건의 배경 장소" rows="1" oninput="autoExpand(this); updateElement(${p.id}, 'loc', this.value)">${p.elements.loc}</textarea>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+            
+            // 렌더링 후 초기 높이 조절
+            setTimeout(() => {
+                document.querySelectorAll('#character-element-inputs textarea').forEach(autoExpand);
+            }, 0);
+        }
+
+        function updatePlayerInfo(id, field, value) {
+            const player = gameState.players.find(p => p.id === id);
+            if(player) player[field] = value;
+        }
+
+        function updateElement(id, type, value) {
+            const player = gameState.players.find(p => p.id === id);
+            if(player) player.elements[type] = value;
+        }
+
+        function updatePoolUI() {
+            const container = document.getElementById('pool-display');
+            container.innerHTML = '';
+            gameState.pool.white.forEach((v, i) => {
+                const d = document.createElement('div');
+                d.className = 'dice dice-white';
+                d.innerText = v;
+                d.onclick = () => selectDiceFromPool('white', i);
+                container.appendChild(d);
+            });
+            gameState.pool.black.forEach((v, i) => {
+                const d = document.createElement('div');
+                d.className = 'dice dice-black';
+                d.innerText = v;
+                d.onclick = () => selectDiceFromPool('black', i);
+                container.appendChild(d);
+            });
+            document.getElementById('pool-white-count').innerText = gameState.pool.white.length;
+            document.getElementById('pool-black-count').innerText = gameState.pool.black.length;
+        }
+
+        function selectDiceFromPool(color, index) {
+            if (gameState.activeSelector === null) return;
+            const player = gameState.players.find(p => p.id === gameState.activeSelector);
+            const val = gameState.pool[color].splice(index, 1)[0];
+            player.collected[color].push(val);
+            gameState.activeSelector = null;
+            updatePoolUI();
+            if(gameState.isPoolOpen) togglePool();
+            renderScenes(gameState.currentStep);
+            document.getElementById('selection-banner').classList.add('hidden');
+            document.getElementById('selection-banner-2').classList.add('hidden');
+        }
+
+        function startSelection(playerId) {
+            gameState.activeSelector = playerId;
+            const player = gameState.players.find(p => p.id === playerId);
+            const banner = document.getElementById(gameState.currentStep === 'act1' ? 'selection-banner' : 'selection-banner-2');
+            const nameSpan = document.getElementById(gameState.currentStep === 'act1' ? 'selector-name' : 'selector-name-2');
+            banner.classList.remove('hidden');
+            nameSpan.innerText = player.name;
+            renderScenes(gameState.currentStep);
+        }
+
+        function renderScenes(act) {
+            const container = document.getElementById(`${act}-scenes`);
+            container.innerHTML = '';
+            gameState.players.forEach(p => {
+                const isActive = gameState.activeSelector === p.id;
+                const card = document.createElement('div');
+                card.className = `p-5 rounded-2xl border transition-all ${isActive ? 'selection-active border-red-600' : 'bg-gray-900 border-gray-800'}`;
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-4">
+                        <div>
+                            <span class="font-black text-lg ${isActive ? 'text-red-500' : 'text-white'}">${p.name}</span>
+                            <p class="text-[10px] text-gray-500 italic mt-1 leading-tight">${p.setting || 'No info'}</p>
+                        </div>
+                        <button onclick="startSelection(${p.id})" class="text-[10px] font-black uppercase px-4 py-2 rounded-full ${isActive ? 'bg-red-600 text-white' : 'bg-gray-800 text-gray-400 hover:text-white transition'}">
+                            ${isActive ? '선택 중' : '가져오기'}
+                        </button>
+                    </div>
+                    <div class="p-3 bg-black/40 rounded-xl min-h-[50px] flex flex-wrap gap-2 items-center">
+                        ${p.collected.white.map((v, idx) => `<div onclick="undoResult(${p.id}, 'white', idx)" class="dice w-8 h-8 text-[10px] dice-white !m-0">${v}</div>`).join('')}
+                        ${p.collected.black.map((v, idx) => `<div onclick="undoResult(${p.id}, 'black', idx)" class="dice w-8 h-8 text-[10px] dice-black !m-0">${v}</div>`).join('')}
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function undoResult(playerId, color, index) {
+            const player = gameState.players.find(p => p.id === playerId);
+            const val = player.collected[color].splice(index, 1)[0];
+            gameState.pool[color].push(val);
+            gameState.pool[color].sort();
+            updatePoolUI();
+            renderScenes(gameState.currentStep);
+        }
+
+        function calculateTilt() {
+            const results = document.getElementById('tilt-results');
+            results.innerHTML = '';
+            gameState.players.forEach(p => {
+                const whiteSum = p.collected.white.reduce((a,b) => a+b, 0);
+                const blackSum = p.collected.black.reduce((a,b) => a+b, 0);
+                results.innerHTML += `
+                    <div class="flex justify-between items-center p-4 bg-black/40 rounded-xl border border-gray-800">
+                        <span class="font-bold text-gray-400">${p.name}</span>
+                        <span class="text-2xl font-black text-red-600">${Math.abs(whiteSum - blackSum)}</span>
+                    </div>`;
+            });
+        }
+
+        function renderAftermath() {
+            const container = document.getElementById('aftermath-summary');
+            container.innerHTML = '';
+            gameState.players.forEach(p => {
+                const whiteSum = p.collected.white.reduce((a,b) => a+b, 0);
+                const blackSum = p.collected.black.reduce((a,b) => a+b, 0);
+                container.innerHTML += `
+                    <div class="p-5 bg-black/40 border border-gray-800 rounded-2xl flex justify-between items-center">
+                        <span class="text-xl font-black text-white">${p.name}</span>
+                        <span class="text-3xl font-black text-red-600">${Math.abs(whiteSum - blackSum)}</span>
+                    </div>`;
+            });
+        }
+
+        function resetGame() { if(confirm("초기화하시겠습니까?")) location.reload(); }
+
+        window.onload = () => { changeStep('setup'); rollInitialDice(); };
+    </script>
+</body>
+</html>
